@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>F1 Reaction Lab — Live Analytics (connected line + avg/fastest)</title>
+<style>
+  :root{ --bg:#071020; --muted:#9fb0bd; --accent:#00e5ff; --value:#e7f2f7; --card: rgba(255,255,255,0.03) }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Roboto,Arial;background:linear-gradient(180deg,#04101a,#071020);color:var(--value)}
+  .wrap{max-width:1200px;margin:18px auto;padding:16px;border-radius:10px;background:rgba(255,255,255,0.02)}
+  header{display:flex;align-items:center;gap:12px}
+  h1{margin:0;font-size:20px}
+  .layout{display:grid;grid-template-columns:1fr 430px;gap:18px}
+  .panel{background:rgba(0,0,0,0.25);padding:12px;border-radius:10px}
+  .lights{display:flex;gap:12px;justify-content:center;padding:12px}
+  .light{width:64px;height:64px;border-radius:50%;background:#111316;display:flex;align-items:center;justify-content:center}
+  .bulb{width:86%;height:86%;border-radius:50%;background:#2b2f33}
+  .red-on .bulb{background:linear-gradient(180deg,#ff7a75,#ff3b30)}
+  .go .bulb{background:linear-gradient(180deg,#b6ffef,#05c39a)}
+  button{padding:8px 12px;border-radius:8px;border:0;background:#063447;color:var(--accent);cursor:pointer}
+  .ghost{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--muted)}
+  .small{font-size:13px;color:var(--muted)}
+  select,input{color:var(--value);background:transparent;border:1px solid rgba(255,255,255,0.04);padding:6px;border-radius:6px}
+  .stat-box{display:flex;justify-content:space-between;padding:10px;border-radius:8px;background:rgba(255,255,255,0.02);margin-top:8px}
+  .stat-label{color:var(--muted)}
+  .stat-value{font-size:20px;color:var(--accent);font-weight:800}
+  #modeOverlay{position:fixed;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:999}
+  .modeCard{background:#071820;padding:18px;border-radius:10px;min-width:300px}
+  .chart-wrap{position:relative;background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent);border-radius:8px;padding:8px;margin-top:8px}
+  #exportBtn{background:#0a4a3f}
+  .tiny{font-size:12px;color:var(--muted)}
+  @media(max-width:980px){ .layout{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div id="modeOverlay">
+  <div class="modeCard">
+    <h3>Choose mode</h3>
+    <p class="small">Fixed sessions (N runs) or single runs on demand?</p>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button id="modeSession">Session mode (N runs)</button>
+      <button id="modeSingle" class="ghost">Single runs (manual)</button>
+    </div>
+    <p class="small" style="margin-top:12px">You can change this later in settings.</p>
+  </div>
+</div>
+
+<div class="wrap">
+  <header><h1>F1 Reaction Lab</h1><div class="small">Live analytics after every run — connected line + fastest/average indicators</div></header>
+
+  <div class="layout">
+    <!-- Left: gameplay -->
+    <div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="display:flex;gap:8px;align-items:center">
+            <button id="startBtn">Start</button>
+            <button id="cancelBtn" class="ghost">Cancel</button>
+            <label class="small" style="display:flex;align-items:center;gap:6px"><input id="proMode" type="checkbox"> Pro Mode</label>
+            <label class="small">Penalty <input id="penaltyInput" type="number" value="500" style="width:90px"> ms</label>
+          </div>
+          <div style="text-align:right">
+            <div class="small">Streak: <strong id="streakBadge">0</strong></div>
+            <div class="small">Best: <strong id="bestDisplay">—</strong> ms</div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;text-align:center">
+          <div class="lights" id="lightsArea">
+            <div class="light" id="light0"><div class="bulb"></div></div>
+            <div class="light" id="light1"><div class="bulb"></div></div>
+            <div class="light" id="light2"><div class="bulb"></div></div>
+            <div class="light" id="light3"><div class="bulb"></div></div>
+            <div class="light" id="light4"><div class="bulb"></div></div>
+          </div>
+          <div style="margin-top:8px"><strong id="status">Ready</strong></div>
+          <div style="margin-top:8px"><div id="timeDisplay" style="font-size:28px">—</div><div class="small">Last (adjusted)</div></div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label class="small">Session size: <select id="sessionSize"><option>5</option><option selected>10</option><option>20</option></select></label>
+          <label class="small">Streak threshold: <input id="streakThresh" type="number" value="200" style="width:90px"></label>
+          <label class="small">Pro progression: <select id="proProgress"><option value="none">None</option><option selected value="mild">Mild</option><option value="hard">Hard</option></select></label>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:12px">
+        <strong>Session Summary (live)</strong>
+        <div id="sessionSummary" class="small">No runs yet.</div>
+        <div class="stat-box"><div class="stat-label">Fastest</div><div id="fastestVal" class="stat-value">—</div></div>
+        <div class="stat-box"><div class="stat-label">Average</div><div id="averageVal" class="stat-value">—</div></div>
+        <div style="margin-top:8px" class="tiny">Median and StdDev are shown in the analytics panel</div>
+      </div>
+    </div>
+
+    <!-- Right: analytics -->
+    <div>
+      <div class="panel">
+        <!-- Export button moved here, above charts -->
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>Live Analytics</strong>
+          <div style="display:flex;gap:8px;align-items:center">
+            <div class="small">Charts and metrics update after every run. X = attempt number, Y = milliseconds.</div>
+            <button id="exportBtn" class="ghost" title="Export charts + stats as PNG">Export → Image</button>
+          </div>
+        </div>
+
+        <div class="chart-wrap">
+          <canvas id="lineChart" style="width:100%;height:220px"></canvas>
+          <div class="tiny" style="margin-top:8px">Line connects the reaction times. Colored dashed lines show Average (accent) and Fastest (green).</div>
+        </div>
+
+        <div class="chart-wrap" style="margin-top:12px">
+          <canvas id="histChart" style="width:100%;height:140px"></canvas>
+          <div class="tiny" style="margin-top:8px">Histogram of recorded reaction times (adjusted).</div>
+        </div>
+
+        <div style="margin-top:10px" class="panel" id="statPanel">
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div class="tiny">Count: <strong id="countVal">0</strong></div>
+            <div class="tiny">Median: <strong id="medianVal">—</strong> ms</div>
+            <div class="tiny">Std Dev: <strong id="stdVal">—</strong> ms</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:12px">
+        <strong>History</strong>
+        <div style="max-height:220px;overflow:auto;margin-top:6px"><table id="historyTable" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">#</th><th style="text-align:left">Adj</th><th style="text-align:left">Raw</th><th style="text-align:left">False</th><th style="text-align:left">At</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* Complete app with:
+ - connected line graph
+ - labeled axes
+ - dashed Average (accent) and Fastest (green) horizontal lines with boxed labels
+ - live analytics updated after every run (session or manual)
+ - Export → Image that captures charts + stats
+*/
+
+// DOM references
+const NUM_LIGHTS = 5;
+const lights = [...Array(NUM_LIGHTS)].map((_,i)=>document.getElementById('light'+i));
+const startBtn = document.getElementById('startBtn');
+const cancelBtn = document.getElementById('cancelBtn');
+const lightsArea = document.getElementById('lightsArea');
+const statusEl = document.getElementById('status');
+const timeDisplay = document.getElementById('timeDisplay');
+const bestDisplay = document.getElementById('bestDisplay');
+const sessionSizeSel = document.getElementById('sessionSize');
+const streakThresh = document.getElementById('streakThresh');
+const proModeChk = document.getElementById('proMode');
+const penaltyInput = document.getElementById('penaltyInput');
+const streakBadge = document.getElementById('streakBadge');
+const fastestVal = document.getElementById('fastestVal');
+const averageVal = document.getElementById('averageVal');
+const lineChart = document.getElementById('lineChart');
+const histChart = document.getElementById('histChart');
+const medianVal = document.getElementById('medianVal');
+const stdVal = document.getElementById('stdVal');
+const countVal = document.getElementById('countVal');
+const historyTableBody = document.querySelector('#historyTable tbody');
+const exportBtn = document.getElementById('exportBtn');
+const MODE_OVERLAY = document.getElementById('modeOverlay');
+
+let useSessionMode = true; // default until user picks
+
+// storage & state
+const HISTORY_KEY = 'f1lab_history_v5';
+let history = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+
+let phaseState = 'idle';
+let timers = [];
+let goTimestamp = null;
+let sessionRuns = [];           // holds records for the current session
+let currentSessionIndex = 0;
+let streak = 0;
+let best = history.length ? Math.min(...history.filter(h=>h.adjusted_ms!==null).map(h=>h.adjusted_ms)) : null;
+if(best) bestDisplay.textContent = Math.round(best);
+let lastRun = null;
+
+function now(){ return performance.now(); }
+function rand(min,max){ return Math.floor(Math.random()*(max-min+1))+min; }
+function clearAll(){ timers.forEach(t=>clearTimeout(t)); timers=[]; }
+function setStatus(s){ statusEl.textContent = s; }
+function setTime(v){ timeDisplay.textContent = (v===null||v===undefined)? '—' : Math.round(v); }
+
+// lights helpers
+function resetLights(){ lights.forEach(l=>{ l.classList.remove('red-on','go'); }); }
+function markRed(i){ lights[i].classList.add('red-on'); }
+function turnAllGo(){ lights.forEach(l=>{ l.classList.remove('red-on'); l.classList.add('go'); }); }
+
+// HISTORY functions
+function pushHistory(rec){
+  history.push(rec);
+  try{ localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); }catch(e){}
+  renderHistory();
+}
+function renderHistory(){
+  historyTableBody.innerHTML = '';
+  for(let i=history.length-1;i>=0;i--){
+    const r = history[i];
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${i+1}</td><td>${r.adjusted_ms===null?'—':r.adjusted_ms}</td><td>${r.raw_ms===null?'—':r.raw_ms}</td><td>${r.false_start? 'Y':''}</td><td>${new Date(r.timestamp).toLocaleString()}</td>`;
+    historyTableBody.appendChild(tr);
+  }
+}
+
+// STATS helpers
+function median(arr){
+  const a = arr.slice().sort((x,y)=>x-y);
+  if(!a.length) return null;
+  const mid = Math.floor(a.length/2);
+  return (a.length%2) ? a[mid] : (a[mid-1]+a[mid])/2;
+}
+function stdDev(arr){
+  if(!arr.length) return 0;
+  const m = arr.reduce((s,x)=>s+x,0)/arr.length;
+  const v = arr.reduce((s,x)=>s + (x-m)*(x-m),0)/arr.length;
+  return Math.sqrt(v);
+}
+
+/* ----- RENDER LINE CHART: connected line + axes + avg/fastest dashed lines ----- */
+function renderLineChart(data){
+  const ctx = lineChart.getContext('2d');
+  const W = lineChart.clientWidth; const H = 220;
+  lineChart.width = W; lineChart.height = H;
+  ctx.clearRect(0,0,W,H);
+
+  // margins and paddings
+  const pad = 48; const left = pad, right = 20, top = 18, bottom = 40;
+  ctx.fillStyle = '#061218'; ctx.fillRect(0,0,W,H);
+
+  // axes baseline
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(left, top); ctx.lineTo(left, H-bottom); ctx.lineTo(W-right, H-bottom); ctx.stroke();
+
+  if(!data || !data.length){
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.font='12px system-ui'; ctx.fillText('No data yet', left+8, top+20);
+    return;
+  }
+
+  // prepare points (skip nulls but keep x index)
+  const raw = data.slice();
+  const points = [];
+  raw.forEach((v,i)=>{ if(v!==null && isFinite(v)) points.push({i, v}); });
+
+  if(!points.length){
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.font='12px system-ui'; ctx.fillText('No numeric samples', left+8, top+20);
+    return;
+  }
+
+  // Y scale
+  const vals = points.map(p=>p.v);
+  const minVal = Math.min(...vals);
+  const maxVal = Math.max(...vals);
+  const yRange = (maxVal - minVal) || Math.max(200, Math.round(maxVal*0.2));
+
+  // Y ticks and faint horizontal grid
+  ctx.fillStyle='rgba(255,255,255,0.6)'; ctx.font='11px system-ui';
+  for(let i=0;i<=4;i++){
+    const t = i/4;
+    const y = top + (1-t)*(H-top-bottom);
+    const val = Math.round(minVal + t * yRange);
+    ctx.fillText(val + ' ms', 6, y+4);
+    ctx.strokeStyle='rgba(255,255,255,0.03)'; ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(W-right, y); ctx.stroke();
+  }
+
+  // X ticks: show 1..N indices (even spacing based on total length)
+  const nTotal = raw.length;
+  const maxTicks = Math.min(8, nTotal);
+  ctx.fillStyle='rgba(255,255,255,0.6)';
+  for(let i=0;i<maxTicks;i++){
+    const idx = Math.floor(i*(nTotal-1)/(maxTicks-1||1));
+    const x = left + (idx/(nTotal-1||1))*(W-left-right);
+    ctx.fillText(String(idx+1), x-6, H-bottom+20);
+  }
+
+  // coordinate mapping
+  const xFor = i => left + (i/(nTotal-1||1))*(W-left-right);
+  const yFor = v => top + (1 - ((v - minVal) / (yRange || 1)))*(H-top-bottom);
+
+  // draw connecting polyline
+  ctx.beginPath();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(0,230,200,0.95)';
+  points.forEach((p, idx) => {
+    const x = xFor(p.i), y = yFor(p.v);
+    if(idx === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+
+  // draw dots
+  points.forEach(p=>{
+    const x = xFor(p.i), y = yFor(p.v);
+    ctx.fillStyle = 'rgba(0,230,200,0.95)';
+    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill();
+  });
+
+  // compute numeric stats
+  const numeric = data.filter(v=>v!==null && isFinite(v));
+  const avg = numeric.length ? numeric.reduce((a,b)=>a+b,0)/numeric.length : null;
+  const fast = numeric.length ? Math.min(...numeric) : null;
+
+  // Draw Average line (accent dashed) + label box
+  if(avg !== null){
+    const yAvg = yFor(avg);
+    ctx.strokeStyle = 'rgba(0,200,180,0.8)'; ctx.setLineDash([6,6]); ctx.beginPath(); ctx.moveTo(left, yAvg); ctx.lineTo(W-right, yAvg); ctx.stroke();
+    ctx.setLineDash([]);
+    const label = `Average: ${Math.round(avg)} ms`;
+    ctx.fillStyle = 'rgba(0,200,180,0.95)'; ctx.font = '12px system-ui';
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillRect(W-right-tw-6, yAvg-14, tw, 20);
+    ctx.fillStyle = '#04121b'; ctx.fillText(label, W-right-tw+2, yAvg); 
+  }
+
+  // Draw Fastest line (green dashed) + label box
+  if(fast !== null){
+    const yFast = yFor(fast);
+    ctx.strokeStyle = 'rgba(70,220,120,0.95)'; ctx.setLineDash([4,4]); ctx.beginPath(); ctx.moveTo(left, yFast); ctx.lineTo(W-right, yFast); ctx.stroke();
+    ctx.setLineDash([]);
+    const label = `Fastest: ${Math.round(fast)} ms`;
+    ctx.fillStyle = 'rgba(70,220,120,0.95)'; ctx.font = '12px system-ui';
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillRect(W-right-tw-6, yFast-14, tw, 20);
+    ctx.fillStyle = '#04121b'; ctx.fillText(label, W-right-tw+2, yFast);
+  }
+
+  // small caption
+  ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.font='11px system-ui';
+  ctx.fillText('X = attempt #   Y = milliseconds', left, H - 6);
+}
+
+/* ----- HIST CHART (simple histogram) ----- */
+function renderHistChart(data){
+  const ctx = histChart.getContext('2d');
+  const W = histChart.clientWidth; const H = 140;
+  histChart.width = W; histChart.height = H;
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = '#061218'; ctx.fillRect(0,0,W,H);
+  if(!data || !data.length) { ctx.fillStyle='rgba(255,255,255,0.3)'; ctx.font='12px system-ui'; ctx.fillText('No histogram data', 10, 20); return; }
+  const nums = data.filter(v=>v!==null && isFinite(v));
+  const bins = 6; const min = Math.min(...nums), max = Math.max(...nums); const range = (max-min)||1;
+  const hist = new Array(bins).fill(0);
+  nums.forEach(v=>{ const b = Math.min(bins-1, Math.floor(((v-min)/range)*bins)); hist[b]++; });
+  const bw = (W-20) / bins;
+  const maxCount = Math.max(...hist) || 1;
+  for(let i=0;i<bins;i++){
+    const h = (hist[i]/maxCount)*(H-30);
+    ctx.fillStyle='rgba(100,180,255,0.95)';
+    ctx.fillRect(10 + i*bw, H-20-h, bw-6, h);
+  }
+}
+
+/* ----- Analytics data selection (fix manual-mode bug) ----- */
+function getAnalyticsData(){
+  const N = parseInt(sessionSizeSel.value,10) || 10;
+  if(useSessionMode && sessionRuns.length>0){
+    return sessionRuns.map(r=>r.adjusted_ms);
+  } else {
+    const last = history.slice(-N);
+    return last.map(r=>r.adjusted_ms);
+  }
+}
+
+/* ----- update live analytics (called after every run) ----- */
+function updateLiveAnalytics(){
+  const data = getAnalyticsData();
+  const nums = (data||[]).filter(v=>v!==null && isFinite(v));
+  countVal.textContent = nums.length;
+  if(nums.length){
+    const avg = Math.round(nums.reduce((a,b)=>a+b,0)/nums.length);
+    const med = Math.round(median(nums));
+    const sd = Math.round(stdDev(nums));
+    averageVal.textContent = avg;
+    fastestVal.textContent = Math.round(Math.min(...nums));
+    medianVal.textContent = med;
+    stdVal.textContent = sd;
+  } else {
+    averageVal.textContent = '—';
+    fastestVal.textContent = '—';
+    medianVal.textContent = '—';
+    stdVal.textContent = '—';
+  }
+  // redraw charts (renderLineChart draws avg/fastest lines as well)
+  renderLineChart(data);
+  renderHistChart(data);
+}
+
+/* ----- run logic ----- */
+function startRunSingle(prog=0, forSession=false){
+  if(phaseState==='lighting' || phaseState==='waiting') return;
+  clearAll(); phaseState='lighting'; resetLights(); setStatus('Lights coming on...'); setTime(null); goTimestamp=null;
+  let acc = 0;
+  for(let i=0;i<NUM_LIGHTS;i++){
+    const step = Math.max(250, Math.floor((1-prog)*rand(700,1000)));
+    acc += step;
+    timers.push(setTimeout(((idx)=>()=>{ markRed(idx); })(i), acc));
+  }
+  const afterLast = Math.max(500, Math.floor((1-prog)*rand(1500,3500)));
+  timers.push(setTimeout(()=>{ phaseState='go'; turnAllGo(); goTimestamp = now(); setStatus('GO — react!'); const timeout = Math.max(800, Math.floor((1-prog)*3000)); timers.push(setTimeout(()=>{ if(phaseState==='go') finishRun(null,'Timeout',false,forSession); }, timeout)); }, acc + afterLast));
+  timers.push(setTimeout(()=>{ if(phaseState==='lighting') phaseState='waiting'; }, acc+10));
+}
+
+function finishRun(rawMs, msg, wasFalse=false, forSession=false){
+  clearAll(); phaseState='finished';
+  const penalty = (proModeChk.checked && wasFalse) ? Math.max(0, parseInt(penaltyInput.value)||0) : (wasFalse ? Math.max(0, parseInt(penaltyInput.value)||0) : 0);
+  const adjusted = (rawMs===null) ? (wasFalse? penalty : null) : rawMs + penalty;
+  const rec = { timestamp:new Date().toISOString(), raw_ms: rawMs===null? null: Math.round(rawMs), adjusted_ms: adjusted===null? null: Math.round(adjusted), false_start:!!wasFalse, penalty_ms: penalty||0 };
+
+  lastRun = rec;
+  sessionRuns.push(rec);           // always add to current sessionRuns so session analytics work
+  pushHistory(rec);                // persist to global history
+  updateLiveAnalytics();           // live refresh immediately
+
+  // session continuation or completion
+  if(forSession){
+    currentSessionIndex++;
+    const s = parseInt(sessionSizeSel.value,10) || 10;
+    if(currentSessionIndex < s){
+      setStatus(`Recorded ${currentSessionIndex}/${s}`);
+      const prog = getProgressFactor(currentSessionIndex, s);
+      setTimeout(()=> startRunSingle(prog, true), 700);
+    } else {
+      setStatus('Session complete');
+      currentSessionIndex = 0;
+      sessionRuns = []; // clear session once complete
+    }
+  } else {
+    setStatus(rec.adjusted_ms===null? (msg||'Miss') : 'Recorded: ' + rec.adjusted_ms + ' ms');
+  }
+
+  // streak & best
+  const thresh = parseInt(streakThresh.value,10) || 200;
+  if(!wasFalse && rawMs !== null && rawMs < thresh) streak++;
+  else if(wasFalse) streak = 0;
+  else if(rawMs !== null) streak = 0;
+  streakBadge.textContent = streak;
+
+  if(rec.adjusted_ms !== null && (best === null || rec.adjusted_ms < best)){
+    best = rec.adjusted_ms;
+    bestDisplay.textContent = Math.round(best);
+  }
+
+  setTime(rec.adjusted_ms);
+}
+
+// progress factor for pro progression
+function getProgressFactor(idx,total){
+  const t = idx/Math.max(1,total-1);
+  const mode = document.getElementById('proProgress').value;
+  if(mode==='none') return 0;
+  if(mode==='mild') return t*0.35;
+  if(mode==='hard') return t*0.7;
+  return t*0.35;
+}
+
+// user reaction handlers
+function userReact(){
+  if(phaseState==='lighting' || phaseState==='waiting'){
+    clearAll(); phaseState='idle'; finishRun(null,'False start', true, useSessionMode); return;
+  }
+  if(phaseState==='go'){
+    const rt = now() - goTimestamp;
+    finishRun(rt,'OK', false, useSessionMode);
+    return;
+  }
+  setStatus('Press Start');
+}
+lightsArea.addEventListener('click', userReact);
+window.addEventListener('keydown', e => { if(e.code==='Space' || e.code==='Enter'){ e.preventDefault(); userReact(); } });
+
+// start / cancel
+startBtn.addEventListener('click', ()=>{
+  const s = parseInt(sessionSizeSel.value,10) || 10;
+  if(useSessionMode && s>1){
+    sessionRuns = []; currentSessionIndex = 0;
+    setStatus(`Session started 1/${s}`);
+    startRunSingle(getProgressFactor(0,s), true);
+  } else {
+    sessionRuns = []; // leave empty so analytics pick history fallback once run completed
+    setStatus('Starting single run...');
+    startRunSingle(0, false);
+  }
+});
+
+cancelBtn.addEventListener('click', ()=>{ clearAll(); phaseState='idle'; resetLights(); setStatus('Cancelled'); });
+
+// MODE overlay handling
+document.getElementById('modeSession').addEventListener('click', ()=>{ useSessionMode = true; MODE_OVERLAY.style.display = 'none'; });
+document.getElementById('modeSingle').addEventListener('click', ()=>{ useSessionMode = false; MODE_OVERLAY.style.display = 'none'; });
+
+// EXPORT => combined PNG of line chart + histogram + stats
+exportBtn.addEventListener('click', async ()=>{
+  const w = Math.max(lineChart.width, histChart.width, 800);
+  const h = lineChart.height + histChart.height + 120;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+
+  // background
+  ctx.fillStyle = '#071020'; ctx.fillRect(0,0,w,h);
+
+  // draw lineChart (scaled to fit)
+  ctx.drawImage(lineChart, 10, 10, w-20, lineChart.height);
+
+  // draw histChart
+  ctx.drawImage(histChart, 10, 20 + lineChart.height, w-20, histChart.height);
+
+  // draw stats box
+  ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fillRect(10, 30 + lineChart.height + histChart.height, w-20, 70);
+  ctx.fillStyle = '#e7f2f7'; ctx.font = '14px system-ui';
+  const statsText = `Count: ${countVal.textContent}   Avg: ${averageVal.textContent} ms   Median: ${medianVal.textContent} ms   Std: ${stdVal.textContent} ms   Fastest: ${fastestVal.textContent} ms`;
+  ctx.fillText(statsText, 18, 50 + lineChart.height + histChart.height);
+
+  // download
+  const dataUrl = c.toDataURL('image/png');
+  const a = document.createElement('a'); a.href = dataUrl; a.download = `f1_reaction_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.png`; a.click();
+});
+
+// initial render
+(function init(){
+  renderHistory();
+  updateLiveAnalytics();
+  setStatus('Ready');
+})();
+</script>
+</body>
+</html>
+
+
